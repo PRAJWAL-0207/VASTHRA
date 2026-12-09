@@ -18,8 +18,14 @@ export interface GenerateOutfitOptions {
   seedOffset?: number;
 }
 
+export interface GenerateOutfitResult {
+  outfits: OutfitSuggestion[];
+  wardrobeMatchCount: number;
+  noWardrobeMatchReason?: string;
+}
+
 // Curated high quality fashion imagery for outfits
-const FASHION_IMAGE_COLLECTION = {
+const FASHION_IMAGE_COLLECTION: Record<GenderPreference, string[]> = {
   men: [
     'https://images.unsplash.com/photo-1617137984095-74e4e5e3613f?auto=format&fit=crop&w=800&q=80',
     'https://images.unsplash.com/photo-1507679799987-c73779587ccf?auto=format&fit=crop&w=800&q=80',
@@ -42,7 +48,173 @@ const FASHION_IMAGE_COLLECTION = {
   ],
 };
 
-export function generateOutfits(options: GenerateOutfitOptions): OutfitSuggestion[] {
+// Known starter seed IDs so previously persisted AsyncStorage starter items filter accurately
+const LEGACY_MENSWEAR_SEED_IDS = new Set([
+  'wardrobe-seed-1',
+  'wardrobe-seed-2',
+  'wardrobe-seed-3',
+  'wardrobe-seed-4',
+  'wardrobe-seed-5',
+]);
+
+export function resolveItemGender(item: WardrobeItem): GenderPreference {
+  if (item.gender) return item.gender;
+
+  if (item.category === 'Sarees' || item.category === 'Dresses' || item.category === 'Skirts') {
+    return 'women';
+  }
+  if (item.category === 'Sherwanis') {
+    return 'men';
+  }
+  if (LEGACY_MENSWEAR_SEED_IDS.has(item.id)) {
+    return 'men';
+  }
+
+  const lower = item.name.toLowerCase();
+  if (/(saree|lehenga|kurti|blouse|heels|pumps|stiletto|skirt|dress|anarkali|gown)/.test(lower)) {
+    return 'women';
+  }
+  if (/(sherwani|penny loafer|oxford|brogue|bandhgala|dhoti|men's|mens)/.test(lower)) {
+    return 'men';
+  }
+
+  return 'unisex';
+}
+
+export function isGenderCompatible(item: WardrobeItem, targetGender: GenderPreference): boolean {
+  const itemGender = resolveItemGender(item);
+  if (targetGender === 'unisex') {
+    return itemGender === 'unisex';
+  }
+  return itemGender === targetGender || itemGender === 'unisex';
+}
+
+export function isOccasionCompatible(itemOccasion: OccasionType, targetOccasion: OccasionType): boolean {
+  if (itemOccasion === targetOccasion) return true;
+  switch (targetOccasion) {
+    case 'Wedding':
+      return false;
+    case 'Office':
+      return false;
+    case 'Party':
+      return itemOccasion === 'Date';
+    case 'Date':
+      return itemOccasion === 'Party' || itemOccasion === 'Casual';
+    case 'Casual':
+      return itemOccasion === 'College' || itemOccasion === 'Travel';
+    case 'College':
+      return itemOccasion === 'Casual' || itemOccasion === 'Travel';
+    case 'Travel':
+      return itemOccasion === 'Casual' || itemOccasion === 'College';
+    default:
+      return false;
+  }
+}
+
+export function isStyleCompatible(itemStyle: StyleType, targetStyle: StyleType): boolean {
+  return itemStyle === targetStyle;
+}
+
+function itemMatchesPreferredColors(item: WardrobeItem, availableColors: string[]): boolean {
+  if (availableColors.length === 0) return true;
+  const primaryId = getColorById(item.color).id;
+  const secondaryId = item.secondaryColor ? getColorById(item.secondaryColor).id : undefined;
+  return availableColors.includes(primaryId) || (secondaryId ? availableColors.includes(secondaryId) : false);
+}
+
+function isOnePieceGarment(item: WardrobeItem): boolean {
+  return item.category === 'Sarees' || item.category === 'Dresses';
+}
+
+function buildInspirationLook(params: {
+  id: string;
+  title: string;
+  subtitle: string;
+  occasion: OccasionType;
+  style: StyleType;
+  gender: GenderPreference;
+  harmonyTitle: string;
+  description: string;
+  topName: string;
+  topColorId: string;
+  bottomName: string;
+  bottomColorId: string;
+  shoesName: string;
+  shoesColorId: string;
+  accessoryName: string;
+  accessoryColorId: string;
+  shoesAdvice: string;
+  accessoriesAdvice: string;
+  stylingTips: string[];
+  imageUrl: string;
+  onePiece?: boolean;
+}): OutfitSuggestion {
+  const evalResult = evaluateColorMatch({
+    topColor: params.topColorId,
+    bottomColor: params.bottomColorId,
+    shoesColor: params.shoesColorId,
+    accessoryColor: params.accessoryColorId,
+    occasion: params.occasion,
+    style: params.style,
+  });
+
+  const topCol = getColorById(params.topColorId);
+  const btmCol = getColorById(params.bottomColorId);
+  const shoeCol = getColorById(params.shoesColorId);
+  const accCol = getColorById(params.accessoryColorId);
+
+  const pieces: OutfitPiece[] = [
+    {
+      type: params.onePiece ? 'Traditional' : 'Top',
+      name: params.topName,
+      colorName: topCol.name,
+      colorHex: topCol.hex,
+    },
+  ];
+
+  if (!params.onePiece) {
+    pieces.push({
+      type: 'Bottom',
+      name: params.bottomName,
+      colorName: btmCol.name,
+      colorHex: btmCol.hex,
+    });
+  }
+
+  pieces.push(
+    {
+      type: 'Shoes',
+      name: params.shoesName,
+      colorName: shoeCol.name,
+      colorHex: shoeCol.hex,
+    },
+    {
+      type: 'Accessory',
+      name: params.accessoryName,
+      colorName: accCol.name,
+      colorHex: accCol.hex,
+    }
+  );
+
+  return {
+    id: params.id,
+    title: params.title,
+    subtitle: params.subtitle,
+    occasion: params.occasion,
+    style: params.style,
+    gender: params.gender,
+    compatibilityScore: evalResult.score,
+    harmonyTitle: params.harmonyTitle,
+    description: params.description,
+    pieces,
+    shoesAdvice: params.shoesAdvice,
+    accessoriesAdvice: params.accessoriesAdvice,
+    stylingTips: params.stylingTips,
+    imageUrl: params.imageUrl,
+  };
+}
+
+export function generateOutfitsDetailed(options: GenerateOutfitOptions): GenerateOutfitResult {
   const {
     gender,
     occasion,
@@ -52,20 +224,27 @@ export function generateOutfits(options: GenerateOutfitOptions): OutfitSuggestio
     seedOffset = 0,
   } = options;
 
+  const normalizedColors = availableColors.map((c) => getColorById(c).id);
   const results: OutfitSuggestion[] = [];
+  let wardrobeMatchCount = 0;
+  let noWardrobeMatchReason: string | undefined;
 
   // ==============================================================
-  // 1. GENERATE RECOMMENDATIONS USING USER'S REAL WARDROBE CLOTHES
+  // 1. FILTER & GENERATE FROM USER'S REAL WARDROBE CLOTHES
   // ==============================================================
   if (wardrobeItems.length > 0) {
-    const tops = wardrobeItems.filter((i) => getSlotForCategory(i.category) === 'top');
-    const bottoms = wardrobeItems.filter((i) => getSlotForCategory(i.category) === 'bottom');
-    const shoes = wardrobeItems.filter((i) => getSlotForCategory(i.category) === 'shoes');
-    const accessories = wardrobeItems.filter((i) => getSlotForCategory(i.category) === 'accessory');
+    const genderFiltered = wardrobeItems.filter((i) => isGenderCompatible(i, gender));
+    const occasionFiltered = genderFiltered.filter((i) => isOccasionCompatible(i.occasion, occasion));
+    const styleFiltered = occasionFiltered.filter((i) => isStyleCompatible(i.style, style));
+
+    const tops = styleFiltered.filter((i) => getSlotForCategory(i.category) === 'top');
+    const bottoms = styleFiltered.filter((i) => getSlotForCategory(i.category) === 'bottom');
+    const shoes = styleFiltered.filter((i) => getSlotForCategory(i.category) === 'shoes');
+    const accessories = styleFiltered.filter((i) => getSlotForCategory(i.category) === 'accessory');
 
     interface Candidate {
       top: WardrobeItem;
-      bottom: WardrobeItem;
+      bottom?: WardrobeItem;
       shoe?: WardrobeItem;
       acc?: WardrobeItem;
       score: number;
@@ -74,17 +253,17 @@ export function generateOutfits(options: GenerateOutfitOptions): OutfitSuggestio
 
     const candidates: Candidate[] = [];
 
-    // Evaluate combinations across user's real garments
     for (const top of tops) {
-      for (const bottom of bottoms) {
+      if (isOnePieceGarment(top)) {
+        const tCol = getColorById(top.color).id;
+        const bCol = top.secondaryColor ? getColorById(top.secondaryColor).id : tCol;
+        if (normalizedColors.length > 0 && !itemMatchesPreferredColors(top, normalizedColors)) {
+          continue;
+        }
         const shoeList = shoes.length > 0 ? shoes : [undefined];
         for (const shoe of shoeList) {
-          const accList = accessories.length > 0 ? [undefined, ...accessories] : [undefined];
-          const acc = accList[0];
-
-          const tCol = getColorById(top.color).id;
-          const bCol = getColorById(bottom.color).id;
-          const sCol = shoe ? getColorById(shoe.color).id : 'brown';
+          const acc = accessories[0];
+          const sCol = shoe ? getColorById(shoe.color).id : occasion === 'Wedding' ? 'beige' : 'black';
           const aCol = acc ? getColorById(acc.color).id : undefined;
 
           const evalRes = evaluateColorMatch({
@@ -92,322 +271,372 @@ export function generateOutfits(options: GenerateOutfitOptions): OutfitSuggestio
             bottomColor: bCol,
             shoesColor: sCol,
             accessoryColor: aCol,
-            occasion,
-            style,
+            occasion: top.occasion,
+            style: top.style,
+          });
+
+          candidates.push({
+            top,
+            shoe,
+            acc,
+            score: evalRes.score,
+            evalRes,
+          });
+        }
+        continue;
+      }
+
+      for (const bottom of bottoms) {
+        if (
+          normalizedColors.length > 0 &&
+          !itemMatchesPreferredColors(top, normalizedColors) &&
+          !itemMatchesPreferredColors(bottom, normalizedColors)
+        ) {
+          continue;
+        }
+
+        const shoeList = shoes.length > 0 ? shoes : [undefined];
+        for (const shoe of shoeList) {
+          const acc = accessories[0];
+          const tCol = getColorById(top.color).id;
+          const bCol = getColorById(bottom.color).id;
+          const sCol = shoe
+            ? getColorById(shoe.color).id
+            : style === 'Formal' || occasion === 'Office'
+            ? 'black'
+            : 'brown';
+          const aCol = acc ? getColorById(acc.color).id : undefined;
+
+          const evalRes = evaluateColorMatch({
+            topColor: tCol,
+            bottomColor: bCol,
+            shoesColor: sCol,
+            accessoryColor: aCol,
+            occasion: top.occasion,
+            style: top.style,
           });
 
           let adjustedScore = evalRes.score;
-          // Preferences bonus
-          if (top.style === style || bottom.style === style) adjustedScore += 3;
-          if (top.occasion === occasion || bottom.occasion === occasion) adjustedScore += 3;
-          if (availableColors.includes(tCol) || availableColors.includes(bCol)) adjustedScore += 2;
+          if (itemMatchesPreferredColors(top, normalizedColors) && itemMatchesPreferredColors(bottom, normalizedColors)) {
+            adjustedScore += 2;
+          }
 
           candidates.push({
             top,
             bottom,
             shoe,
             acc,
-            score: Math.min(99, adjustedScore),
+            score: Math.min(98, adjustedScore),
             evalRes,
           });
         }
       }
     }
 
-    // Sort candidates by highest score
     candidates.sort((a, b) => b.score - a.score);
+    wardrobeMatchCount = candidates.length;
 
-    // Pick candidates using seed offset for "Try Another Combination"
-    const offset = seedOffset % Math.max(1, candidates.length);
-    const rotated = [...candidates.slice(offset), ...candidates.slice(0, offset)];
+    if (candidates.length > 0) {
+      const offset = seedOffset % candidates.length;
+      const rotated = [...candidates.slice(offset), ...candidates.slice(0, offset)];
+      const selectedCandidates = rotated.slice(0, 3);
 
-    const selectedCandidates = rotated.slice(0, 3);
+      for (let i = 0; i < selectedCandidates.length; i++) {
+        const { top, bottom, shoe, acc, score, evalRes } = selectedCandidates[i];
 
-    for (let i = 0; i < selectedCandidates.length; i++) {
-      const { top, bottom, shoe, acc, score, evalRes } = selectedCandidates[i];
+        const pieces: OutfitPiece[] = [
+          {
+            type: isOnePieceGarment(top) ? 'Traditional' : 'Top',
+            name: top.name,
+            colorName: top.color,
+            colorHex: top.colorHex,
+            imageUri: top.imageUri,
+            wardrobeItemId: top.id,
+          },
+        ];
 
-      const pieces: OutfitPiece[] = [
-        {
-          type: 'Top',
-          name: top.name,
-          colorName: top.color,
-          colorHex: top.colorHex,
-          imageUri: top.imageUri,
-          wardrobeItemId: top.id,
-        },
-        {
-          type: 'Bottom',
-          name: bottom.name,
-          colorName: bottom.color,
-          colorHex: bottom.colorHex,
-          imageUri: bottom.imageUri,
-          wardrobeItemId: bottom.id,
-        },
-      ];
+        if (bottom) {
+          pieces.push({
+            type: 'Bottom',
+            name: bottom.name,
+            colorName: bottom.color,
+            colorHex: bottom.colorHex,
+            imageUri: bottom.imageUri,
+            wardrobeItemId: bottom.id,
+          });
+        }
 
-      if (shoe) {
-        pieces.push({
-          type: 'Shoes',
-          name: shoe.name,
-          colorName: shoe.color,
-          colorHex: shoe.colorHex,
-          imageUri: shoe.imageUri,
-          wardrobeItemId: shoe.id,
+        if (shoe) {
+          pieces.push({
+            type: 'Shoes',
+            name: shoe.name,
+            colorName: shoe.color,
+            colorHex: shoe.colorHex,
+            imageUri: shoe.imageUri,
+            wardrobeItemId: shoe.id,
+          });
+        }
+
+        if (acc) {
+          pieces.push({
+            type: 'Accessory',
+            name: acc.name,
+            colorName: acc.color,
+            colorHex: acc.colorHex,
+            imageUri: acc.imageUri,
+            wardrobeItemId: acc.id,
+          });
+        }
+
+        // Derive tags honestly from the actual wardrobe pieces, not copied blindly from filters
+        const resolvedTopGender = resolveItemGender(top);
+        const derivedGender: GenderPreference =
+          resolvedTopGender !== 'unisex'
+            ? resolvedTopGender
+            : bottom
+            ? resolveItemGender(bottom)
+            : 'unisex';
+
+        results.push({
+          id: `wardrobe-rec-${Date.now()}-${i}`,
+          title: bottom ? `${top.name} with ${bottom.name}` : top.name,
+          subtitle: `${evalRes.harmonyType} • From Your Wardrobe`,
+          occasion: top.occasion,
+          style: top.style,
+          gender: derivedGender,
+          compatibilityScore: score,
+          harmonyTitle: evalRes.harmonyType,
+          description: evalRes.explanation,
+          pieces,
+          shoesAdvice: shoe
+            ? evalRes.itemFeedback.shoeAnchor
+            : `No matching ${occasion.toLowerCase()} footwear found in your wardrobe—pair with refined neutral shoes.`,
+          accessoriesAdvice:
+            evalRes.accessoryRecommendations[0] ||
+            'Understated timepiece and matching leather belt.',
+          stylingTips: [
+            evalRes.itemFeedback.topAndBottom,
+            evalRes.occasionSuitability.comment,
+            top.pattern
+              ? `Highlight the ${top.pattern} pattern by keeping accessories minimal.`
+              : 'Keep silhouette clean and well-pressed.',
+          ],
+          imageUrl: top.imageUri,
+          isFromWardrobe: true,
         });
+      }
+    } else {
+      const colorNames =
+        normalizedColors.length > 0
+          ? normalizedColors.map((c) => getColorById(c).name).join(', ')
+          : 'any color';
+
+      if (genderFiltered.length === 0) {
+        noWardrobeMatchReason = `No garments in your wardrobe match the ${gender.toUpperCase()} silhouette. Showing suitable inspiration looks below.`;
+      } else if (occasionFiltered.length === 0) {
+        noWardrobeMatchReason = `None of your ${gender.toUpperCase()} wardrobe pieces are tagged for ${occasion}. Showing suitable inspiration looks below.`;
+      } else if (styleFiltered.length === 0) {
+        noWardrobeMatchReason = `None of your ${gender.toUpperCase()} ${occasion} pieces match the ${style} aesthetic. Showing suitable inspiration looks below.`;
       } else {
-        const defShoe = getColorById(evalRes.itemFeedback.shoeAnchor ? 'brown' : 'white');
-        pieces.push({
-          type: 'Shoes',
-          name: 'Classic Footwear',
-          colorName: defShoe.name,
-          colorHex: defShoe.hex,
-        });
+        noWardrobeMatchReason = `Your ${gender.toUpperCase()} • ${occasion} • ${style} pieces do not include ${colorNames} or lack matching top/bottom pairs. Showing curated inspiration looks below.`;
       }
+    }
+  } else {
+    noWardrobeMatchReason = 'Your digital wardrobe is currently empty. Add clothes to generate looks from pieces you own—showing curated inspiration below.';
+  }
 
-      if (acc) {
-        pieces.push({
-          type: 'Accessory',
-          name: acc.name,
-          colorName: acc.color,
-          colorHex: acc.colorHex,
-          imageUri: acc.imageUri,
-          wardrobeItemId: acc.id,
-        });
-      }
+  // ==============================================================
+  // 2. CURATED INSPIRATION SUGGESTIONS TAILORED TO FILTERS
+  // ==============================================================
+  const images = FASHION_IMAGE_COLLECTION[gender] || FASHION_IMAGE_COLLECTION.unisex;
+  const preferredAccent = normalizedColors.find(
+    (c) => !['white', 'black', 'grey', 'cream', 'beige'].includes(c)
+  );
+  const preferredPrimary = normalizedColors[0];
 
-      results.push({
-        id: `wardrobe-rec-${Date.now()}-${i}`,
-        title: `${top.name} with ${bottom.name}`,
-        subtitle: `${evalRes.harmonyType} • From Your Wardrobe`,
+  if (occasion === 'Wedding' || style === 'Traditional') {
+    const heroColor = preferredAccent && ['maroon', 'navy', 'olive', 'pink', 'purple', 'green', 'red'].includes(preferredAccent)
+      ? preferredAccent
+      : 'maroon';
+
+    results.push(
+      buildInspirationLook({
+        id: `gen-insp-wed-1-${Date.now()}`,
+        title: gender === 'women' ? 'Regal Heritage Saree & Zari' : 'Royal Heritage Bandhgala',
+        subtitle: `${gender === 'women' ? 'Womenswear' : gender === 'men' ? 'Menswear' : 'Ceremonial'} • Celebration Elegance`,
         occasion,
         style,
         gender,
-        compatibilityScore: score,
-        harmonyTitle: evalRes.harmonyType,
-        description: evalRes.explanation,
-        pieces,
-        shoesAdvice: evalRes.itemFeedback.shoeAnchor,
-        accessoriesAdvice:
-          evalRes.accessoryRecommendations[0] ||
-          'Understated timepiece and matching leather belt.',
+        harmonyTitle: 'Imperial Ceremonial Contrast',
+        description:
+          gender === 'women'
+            ? `Luminous ivory silk paired with deep ${getColorById(heroColor).name.toLowerCase()} weave and antique gold accents, proportioned for wedding festivities.`
+            : `Structured ivory raw silk layered over deep ${getColorById(heroColor).name.toLowerCase()} churidar or trousers for dignified wedding presence.`,
+        topName: gender === 'women' ? 'Embroidered Ivory Silk Blouse' : 'Tussar Silk Bandhgala Kurta',
+        topColorId: 'cream',
+        bottomName: gender === 'women' ? 'Handwoven Silk Saree / Lehenga Skirt' : 'Tailored Churidar Trousers',
+        bottomColorId: heroColor,
+        shoesName: gender === 'women' ? 'Handcrafted Zari Wedge Juttis' : 'Antique Threadwork Mojaris',
+        shoesColorId: 'beige',
+        accessoryName: gender === 'women' ? 'Polki Choker & Silk Potli' : 'Zari Border Pashmina Stole',
+        accessoryColorId: heroColor,
+        shoesAdvice: 'Embroidered juttis, mojaris, or low-block metallic sandals offer comfort through long ceremonies.',
+        accessoriesAdvice: 'Antique brass or kundan accents and a woven silk stole or clutch.',
         stylingTips: [
-          evalRes.itemFeedback.topAndBottom,
-          evalRes.occasionSuitability.comment,
-          top.pattern ? `Highlight the ${top.pattern} pattern by keeping accessories minimal.` : 'Keep silhouette clean and well-pressed.',
+          'Balance ornate embroidery with clean footwear lines.',
+          'Pin drapes securely so proportions stay crisp in photos.',
         ],
-        imageUrl: top.imageUri, // Uses the real photograph of user's garment!
-        isFromWardrobe: true,
-      });
-    }
-  }
+        imageUrl: images[1 % images.length],
+      })
+    );
 
-  // ==============================================================
-  // 2. CURATED INSPIRATION SUGGESTIONS (COMPLEMENTARY)
-  // ==============================================================
-  const images = FASHION_IMAGE_COLLECTION[gender] || FASHION_IMAGE_COLLECTION.unisex;
-  const userColor = availableColors.length > 0 ? availableColors[0] : undefined;
+    results.push(
+      buildInspirationLook({
+        id: `gen-insp-wed-2-${Date.now()}`,
+        title: gender === 'women' ? 'Velvet Emerald Evening Anarkali' : 'Midnight Velvet Sherwani Accent',
+        subtitle: 'Jewel-Toned Reception Look',
+        occasion,
+        style,
+        gender,
+        harmonyTitle: 'Ceremonial Jewel Balance',
+        description:
+          gender === 'women'
+            ? 'Rich jewel-toned silhouette anchored by warm neutral footwear and champagne-gold accents for evening ceremonies.'
+            : 'Deep navy tailoring paired with warm ivory accents for timeless wedding reception elegance.',
+        topName: gender === 'women' ? 'Jade Emerald Embroidered Kurta' : 'Midnight Navy Silk Jacket',
+        topColorId: gender === 'women' ? 'green' : 'navy',
+        bottomName: gender === 'women' ? 'Cream Silk Palazzo Trousers' : 'Ivory Straight Silk Trousers',
+        bottomColorId: 'cream',
+        shoesName: gender === 'women' ? 'Metallic Champagne Block Heels' : 'Black Patent Wholecut Oxfords',
+        shoesColorId: gender === 'women' ? 'beige' : 'black',
+        accessoryName: 'Brushed Brass Dress Watch & Brooch',
+        accessoryColorId: 'brown',
+        shoesAdvice: 'Keep metallic or leather finish clean and scuff-free for indoor venues.',
+        accessoriesAdvice: 'Pair delicate gold drop earrings or lapel pin with a silk pocket square.',
+        stylingTips: ['Choose breathable silk linings for multi-hour comfort.'],
+        imageUrl: images[0 % images.length],
+      })
+    );
+  } else if (style === 'Formal' || occasion === 'Office') {
+    const suitBottom = preferredPrimary === 'black' || preferredPrimary === 'grey' ? preferredPrimary : 'navy';
+    const formalShoe = suitBottom === 'black' ? 'black' : 'brown';
 
-  if (style === 'Formal' || occasion === 'Office') {
-    const navy = getColorById('navy');
-    const white = getColorById('white');
-    const brown = getColorById('brown');
-    results.push({
-      id: `gen-${Date.now()}-1`,
-      title: 'The Continental Executive',
-      subtitle: 'Crisp, structured tailoring with Italian heritage depth',
-      occasion,
-      style,
-      gender,
-      compatibilityScore: 97,
-      harmonyTitle: 'Complementary Tailored Balance',
-      description:
-        'A crisp white structured shirt paired with slim-tapered navy trousers, grounded by warm brown double-monks or heels. The stark contrast conveys poise and quiet authority.',
-      pieces: [
-        {
-          type: 'Top',
-          name: gender === 'women' ? 'Silk Poplin Blouse' : 'Egyptian Cotton Dress Shirt',
-          colorName: white.name,
-          colorHex: white.hex,
-        },
-        {
-          type: 'Bottom',
-          name: gender === 'women' ? 'Pleated High-Waist Trousers' : 'Tailored Wool Trousers',
-          colorName: navy.name,
-          colorHex: navy.hex,
-        },
-        {
-          type: 'Shoes',
-          name: gender === 'women' ? 'Almond-Toe Leather Pumps' : 'Cognac Oxford Brogues',
-          colorName: brown.name,
-          colorHex: brown.hex,
-        },
-        {
-          type: 'Accessory',
-          name: 'Structured Leather Brief / Satchel',
-          colorName: brown.name,
-          colorHex: brown.hex,
-        },
-      ],
-      shoesAdvice: 'Ensure footwear is buffed to a soft matte sheen. Match leather hue closely to the belt/strap.',
-      accessoriesAdvice:
-        'Slim bezel gold timepiece, understated leather portfolio, and subtle geometric cufflinks or earrings.',
-      stylingTips: [
-        'Maintain a slight break at the trouser hem over shoes.',
-        'Keep collars firm with structured collar stays.',
-        'Opt for a clean French tuck or full tuck with a slender belt.',
-      ],
-      imageUrl: images[0 % images.length],
-    });
-  } else if (style === 'Traditional' || occasion === 'Wedding') {
-    const cream = getColorById('cream');
-    const maroon = getColorById('maroon');
-    const beige = getColorById('beige');
-    results.push({
-      id: `gen-${Date.now()}-1`,
-      title: 'Royal Heritage Grandeur',
-      subtitle: 'Rich woven textures and festive regal tones',
-      occasion,
-      style,
-      gender,
-      compatibilityScore: 98,
-      harmonyTitle: 'Imperial Ceremonial Contrast',
-      description:
-        'Luxurious raw silk in ivory or cream harmonized against rich royal maroon and muted gold accents. Designed for celebration, cultural ceremonies, and commanding elegance.',
-      pieces: [
-        {
-          type: 'Top',
-          name: gender === 'women' ? 'Embroidered Raw Silk Choli / Kurti' : 'Tussar Silk Bandhgala Kurta',
-          colorName: cream.name,
-          colorHex: cream.hex,
-        },
-        {
-          type: 'Bottom',
-          name: gender === 'women' ? 'Gathered Brocade Lehenga / Pants' : 'Churidar / Tailored Dhoti Pants',
-          colorName: maroon.name,
-          colorHex: maroon.hex,
-        },
-        {
-          type: 'Shoes',
-          name: gender === 'women' ? 'Handcrafted Zari Juttis' : 'Mojaris with Antique Threadwork',
-          colorName: beige.name,
-          colorHex: beige.hex,
-        },
-        {
-          type: 'Accessory',
-          name: 'Zari Border Pashmina Stole',
-          colorName: maroon.name,
-          colorHex: maroon.hex,
-        },
-      ],
-      shoesAdvice: 'Traditional embroidered juttis or mojaris in soft tan or gold-thread leather.',
-      accessoriesAdvice: 'Polki or brushed antique brass jewelry, woven stole, and a heritage pocket square.',
-      stylingTips: [
-        'Drape the stole over one shoulder with structured folds.',
-        'Pair with an understated, woody sandalwood or oud fragrance.',
-      ],
-      imageUrl: images[1 % images.length],
-    });
+    results.push(
+      buildInspirationLook({
+        id: `gen-insp-off-1-${Date.now()}`,
+        title: gender === 'women' ? 'Atelier Executive Tailoring' : 'The Continental Executive',
+        subtitle: 'Crisp, structured boardroom poise',
+        occasion,
+        style,
+        gender,
+        harmonyTitle: 'Tailored Contrast Balance',
+        description:
+          gender === 'women'
+            ? 'A fluid white silk poplin blouse framed with high-rise tailored trousers and structured leather pumps.'
+            : 'Crisp white structured dress shirt paired with tailored wool trousers and polished leather oxfords.',
+        topName: gender === 'women' ? 'White Silk Poplin Blouse' : 'Egyptian Cotton Dress Shirt',
+        topColorId: 'white',
+        bottomName: gender === 'women' ? 'High-Rise Tailored Wool Trousers' : 'Tailored Wool Trousers',
+        bottomColorId: suitBottom,
+        shoesName: gender === 'women' ? 'Almond-Toe Leather Pumps' : 'Leather Oxford Brogues',
+        shoesColorId: formalShoe,
+        accessoryName: 'Structured Leather Tote / Briefcase',
+        accessoryColorId: formalShoe,
+        shoesAdvice: 'Match belt leather tone to your shoe leather for cohesive formality.',
+        accessoriesAdvice: 'Slim dress watch and subtle metallic studs or cufflinks.',
+        stylingTips: [
+          'Keep trouser hem grazing cleanly just above the shoe vamp.',
+          'Press collars and cuffs crisply before stepping out.',
+        ],
+        imageUrl: images[0 % images.length],
+      })
+    );
+
+    results.push(
+      buildInspirationLook({
+        id: `gen-insp-off-2-${Date.now()}`,
+        title: 'Monochrome Charcoal Studio',
+        subtitle: 'Understated executive restraint',
+        occasion,
+        style,
+        gender,
+        harmonyTitle: 'Neutral Precision',
+        description: 'Soft ivory knitwear paired with charcoal trousers and black leather footwear for effortless office authority.',
+        topName: gender === 'women' ? 'Fine Ivory Merino Shell Top' : 'Ivory Fine-Gauge Knit Polo',
+        topColorId: 'cream',
+        bottomName: gender === 'women' ? 'Charcoal Cigarette Trousers' : 'Charcoal Pleated Trousers',
+        bottomColorId: 'grey',
+        shoesName: gender === 'women' ? 'Black Leather Loafers' : 'Black Calfskin Derbies',
+        shoesColorId: 'black',
+        accessoryName: 'Matte Black Leather Belt & Silver Watch',
+        accessoryColorId: 'black',
+        shoesAdvice: 'Black calfskin anchors cool charcoal tones cleanly.',
+        accessoriesAdvice: 'Keep hardware silver or brushed steel to echo charcoal undertones.',
+        stylingTips: ['Layer under a structured charcoal blazer for client meetings.'],
+        imageUrl: images[4 % images.length],
+      })
+    );
   } else {
-    // Casual / Smart Casual / Minimal / Streetwear
-    const beige = getColorById('beige');
-    const white = getColorById('white');
-    const olive = getColorById('olive');
-    const brown = getColorById('brown');
-    results.push({
-      id: `gen-${Date.now()}-1`,
-      title: 'Earth & Linen Resonance',
-      subtitle: 'Organic botanical undertones with effortless drape',
-      occasion,
-      style,
-      gender,
-      compatibilityScore: 96,
-      harmonyTitle: 'Neutral Earth Palette',
-      description:
-        'Breathing room meets intentional styling: relaxed olive over-shirt or top layered above beige trousers with clean minimalist footwear.',
-      pieces: [
-        {
-          type: 'Top',
-          name: gender === 'women' ? 'Oversized Olive Linen Shirt' : 'Sage Camp Collar Linen Shirt',
-          colorName: olive.name,
-          colorHex: olive.hex,
-        },
-        {
-          type: 'Bottom',
-          name: gender === 'women' ? 'Wide-Leg Linen Pants' : 'Relaxed Pleated Chinos',
-          colorName: beige.name,
-          colorHex: beige.hex,
-        },
-        {
-          type: 'Shoes',
-          name: 'Minimalist Low-Profile Leather Trainers',
-          colorName: white.name,
-          colorHex: white.hex,
-        },
-        {
-          type: 'Accessory',
-          name: 'Woven Canvas & Leather Tote',
-          colorName: brown.name,
-          colorHex: brown.hex,
-        },
-      ],
-      shoesAdvice: 'Clean white leather trainers or suede espadrilles keep the look grounded yet contemporary.',
-      accessoriesAdvice: 'Tortoiseshell acetate sunglasses and a subtle rope or leather bracelet.',
-      stylingTips: [
-        'Cuff sleeves twice right below the elbow for an unstudied nonchalance.',
-        'Leave top 2 buttons undone over a fine ribbed ivory undershirt.',
-      ],
-      imageUrl: images[0 % images.length],
-    });
+    const topHue = preferredAccent || 'olive';
+    results.push(
+      buildInspirationLook({
+        id: `gen-insp-cas-1-${Date.now()}`,
+        title: 'Earth & Linen Resonance',
+        subtitle: `${style} • Effortless Modern Drape`,
+        occasion,
+        style,
+        gender,
+        harmonyTitle: 'Balanced Earth & Neutral Harmony',
+        description:
+          'Intentional proportions pairing rich color character against grounded beige trousers and clean minimalist footwear.',
+        topName: gender === 'women' ? `Relaxed ${getColorById(topHue).name} Linen Blouse` : `Camp-Collar ${getColorById(topHue).name} Linen Shirt`,
+        topColorId: topHue,
+        bottomName: gender === 'women' ? 'Wide-Leg Cream Linen Trousers' : 'Relaxed Pleated Chinos',
+        bottomColorId: 'beige',
+        shoesName: 'Minimalist Leather Trainers',
+        shoesColorId: 'white',
+        accessoryName: 'Woven Tan Leather Tote / Belt',
+        accessoryColorId: 'brown',
+        shoesAdvice: 'Clean white leather trainers or suede loafers keep the silhouette fresh.',
+        accessoriesAdvice: 'Tortoiseshell sunglasses and warm leather straps complete the palette.',
+        stylingTips: ['Half-tuck or roll cuffs to define the waistline naturally.'],
+        imageUrl: images[0 % images.length],
+      })
+    );
+
+    results.push(
+      buildInspirationLook({
+        id: `gen-insp-cas-2-${Date.now()}`,
+        title: 'The Parisian Monochrome',
+        subtitle: 'Architectural simplicity',
+        occasion,
+        style,
+        gender,
+        harmonyTitle: 'Monochromatic Contrast',
+        description: 'Clean black-and-grey tonal balance engineered for sharp lines without visual clutter.',
+        topName: gender === 'women' ? 'Structured Black Mockneck Top' : 'Heavyweight Black Boxy Tee',
+        topColorId: 'black',
+        bottomName: gender === 'women' ? 'High-Rise Slate Straight Trousers' : 'Washed Grey Straight Denim',
+        bottomColorId: 'grey',
+        shoesName: gender === 'women' ? 'Black Leather Ankle Boots' : 'Black Commando-Sole Derbies',
+        shoesColorId: 'black',
+        accessoryName: 'Brushed Silver Minimalist Watch',
+        accessoryColorId: 'grey',
+        shoesAdvice: 'Matte or grained black leather elevates monochrome tones.',
+        accessoriesAdvice: 'Stick to clean silver hardware and minimal rings.',
+        stylingTips: ['Mix matte knitwear with crisp woven bottoms for depth.'],
+        imageUrl: images[2 % images.length],
+      })
+    );
   }
 
-  // Suggestion: Modern Monochrome
-  const black = getColorById('black');
-  const grey = getColorById('grey');
-  results.push({
-    id: `gen-${Date.now()}-2`,
-    title: 'The Parisian Monochrome',
-    subtitle: 'High-contrast architectural simplicity',
-    occasion,
-    style,
-    gender,
-    compatibilityScore: 94,
-    harmonyTitle: 'Monochromatic Sharp Contrast',
-    description:
-      'Black and white in perfect geometric equilibrium. A silhouette designed to flatter every body line while removing unnecessary chromatic clutter.',
-    pieces: [
-      {
-        type: 'Top',
-        name: gender === 'women' ? 'Structured Mockneck Knit' : 'Heavyweight Cotton Boxy Tee',
-        colorName: black.name,
-        colorHex: black.hex,
-      },
-      {
-        type: 'Bottom',
-        name: gender === 'women' ? 'High-Rise Straight Trousers' : 'Washed Grey Relaxed Denim',
-        colorName: grey.name,
-        colorHex: grey.hex,
-      },
-      {
-        type: 'Shoes',
-        name: gender === 'women' ? 'Chunky Leather Loafers' : 'Derby Shoes with Commando Sole',
-        colorName: black.name,
-        colorHex: black.hex,
-      },
-      {
-        type: 'Accessory',
-        name: 'Matte Silver Chain / Watch',
-        colorName: grey.name,
-        colorHex: grey.hex,
-      },
-    ],
-    shoesAdvice: 'Black chunky lug-sole loafers or pristine retro monochrome sneakers.',
-    accessoriesAdvice: 'Silver industrial signet ring and a structured leather crossbody or messenger.',
-    stylingTips: [
-      'Contrast matte textures against sleek leather accents.',
-      'Slight crop on trousers to showcase clean footwear geometry.',
-    ],
-    imageUrl: images[2 % images.length],
-  });
+  return {
+    outfits: results,
+    wardrobeMatchCount,
+    noWardrobeMatchReason,
+  };
+}
 
-  return results;
+export function generateOutfits(options: GenerateOutfitOptions): OutfitSuggestion[] {
+  return generateOutfitsDetailed(options).outfits;
 }

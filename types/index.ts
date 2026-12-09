@@ -113,6 +113,7 @@ export interface WardrobeItem {
   id: string;
   name: string;
   category: ClothingCategory;
+  gender?: GenderPreference;
   color: string;
   colorHex: string;
   secondaryColor?: string;

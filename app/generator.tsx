@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   SafeAreaView,
@@ -8,16 +8,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { BrandHeader } from '../components/BrandHeader';
 import { ColorChip } from '../components/ColorChip';
+import { EmptyState } from '../components/EmptyState';
 import { OutfitCard } from '../components/OutfitCard';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { FASHION_COLORS, OCCASIONS, STYLES } from '../constants/colors';
 import { BorderRadius, Colors, Shadows, Spacing } from '../constants/theme';
-import { generateOutfits } from '../services/outfitGenerator';
+import { generateOutfitsDetailed } from '../services/outfitGenerator';
 import {
   getUserProfile,
   getWardrobeItems,
@@ -45,31 +46,47 @@ export default function OutfitGeneratorScreen() {
   const [filterType, setFilterType] = useState<'all' | 'wardrobe' | 'inspirational'>('all');
 
   const [generatedOutfits, setGeneratedOutfits] = useState<OutfitSuggestion[]>([]);
+  const [noWardrobeMatchReason, setNoWardrobeMatchReason] = useState<string | undefined>(undefined);
   const [isGenerating, setIsGenerating] = useState(false);
+  const hasInitialized = useRef(false);
 
-  // Load user profile & wardrobe items on mount
+  // Load user profile & wardrobe items on focus
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      async function init() {
+        const profile = await getUserProfile();
+        const items = await getWardrobeItems();
+        if (!active) return;
+
+        if (!hasInitialized.current) {
+          hasInitialized.current = true;
+          if (profile.gender) setGender(profile.gender);
+          if (profile.favoriteColors?.length > 0) setSelectedColors(profile.favoriteColors);
+          if (profile.preferredStyles?.length > 0) setStyle(profile.preferredStyles[0]);
+        }
+        setWardrobeItems(items);
+      }
+      init();
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
+
+  // Keep outfit recommendations synced with active filters and wardrobe
   useEffect(() => {
-    async function init() {
-      const profile = await getUserProfile();
-      const items = await getWardrobeItems();
-      setWardrobeItems(items);
-
-      if (profile.gender) setGender(profile.gender);
-      if (profile.favoriteColors?.length > 0) setSelectedColors(profile.favoriteColors);
-      if (profile.preferredStyles?.length > 0) setStyle(profile.preferredStyles[0]);
-
-      const initialResults = generateOutfits({
-        gender: profile.gender || 'men',
-        occasion: 'Office',
-        style: profile.preferredStyles?.[0] || 'Smart Casual',
-        availableColors: profile.favoriteColors || ['navy', 'cream', 'olive'],
-        wardrobeItems: items,
-        seedOffset: 0,
-      });
-      setGeneratedOutfits(initialResults);
-    }
-    init();
-  }, []);
+    const results = generateOutfitsDetailed({
+      gender,
+      occasion,
+      style,
+      availableColors: selectedColors,
+      wardrobeItems,
+      seedOffset,
+    });
+    setGeneratedOutfits(results.outfits);
+    setNoWardrobeMatchReason(results.noWardrobeMatchReason);
+  }, [gender, occasion, style, selectedColors, wardrobeItems, seedOffset]);
 
   const toggleColor = (id: string) => {
     try {
@@ -91,7 +108,7 @@ export default function OutfitGeneratorScreen() {
     } catch {}
 
     setTimeout(() => {
-      const results = generateOutfits({
+      const results = generateOutfitsDetailed({
         gender,
         occasion,
         style,
@@ -99,9 +116,10 @@ export default function OutfitGeneratorScreen() {
         wardrobeItems,
         seedOffset: offset,
       });
-      setGeneratedOutfits(results);
+      setGeneratedOutfits(results.outfits);
+      setNoWardrobeMatchReason(results.noWardrobeMatchReason);
       setIsGenerating(false);
-    }, 350);
+    }, 200);
   };
 
   const handleGenerate = () => {
@@ -348,7 +366,28 @@ export default function OutfitGeneratorScreen() {
                 </Text>
               </TouchableOpacity>
             </View>
+
+            {noWardrobeMatchReason && wardrobeOutfitsCount === 0 && filterType !== 'wardrobe' && (
+              <View style={styles.noMatchNoticeCard}>
+                <Ionicons name="information-circle-outline" size={16} color={Colors.primaryGold} />
+                <Text style={styles.noMatchNoticeText}>{noWardrobeMatchReason}</Text>
+              </View>
+            )}
           </View>
+        }
+        ListEmptyComponent={
+          filterType === 'wardrobe' ? (
+            <EmptyState
+              iconName="shirt-outline"
+              title="No Matching Wardrobe Outfits"
+              message={
+                noWardrobeMatchReason ||
+                `No garments in your wardrobe fit ${gender.toUpperCase()} • ${occasion} • ${style} right now.`
+              }
+              buttonTitle="Show Inspiration Looks"
+              onButtonPress={() => setFilterType('inspirational')}
+            />
+          ) : undefined
         }
         renderItem={({ item }) => (
           <OutfitCard
@@ -516,5 +555,23 @@ const styles = StyleSheet.create({
   },
   filterTabPillTextActive: {
     color: '#FFFFFF',
+  },
+  noMatchNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: 'rgba(197, 160, 89, 0.1)',
+    padding: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    borderLeftWidth: 3,
+    borderLeftColor: Colors.primaryGold,
+    marginTop: Spacing.sm,
+    gap: 8,
+  },
+  noMatchNoticeText: {
+    flex: 1,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: Colors.textPrimary,
+    fontWeight: '500',
   },
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { BrandHeader } from '../../components/BrandHeader';
@@ -76,52 +77,65 @@ export default function MatchScreen() {
   const [pickerSearch, setPickerSearch] = useState('');
 
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const hasInitializedSlots = useRef(false);
 
-  // Load Wardrobe items
-  useEffect(() => {
-    async function load() {
-      const items = await getWardrobeItems();
-      setWardrobeList(items);
+  // Load Wardrobe items on focus without clobbering user's active selections
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      async function load() {
+        const items = await getWardrobeItems();
+        if (!active) return;
+        setWardrobeList(items);
 
-      // Auto-populate default slots if items exist
-      if (items.length > 0) {
-        const firstTop = items.find((i) => getSlotForCategory(i.category) === 'top') || items[0];
-        const firstBottom = items.find((i) => getSlotForCategory(i.category) === 'bottom');
-        const firstShoe = items.find((i) => getSlotForCategory(i.category) === 'shoes');
-        const firstAcc = items.find((i) => getSlotForCategory(i.category) === 'accessory');
+        if (!hasInitializedSlots.current && items.length > 0) {
+          hasInitializedSlots.current = true;
+          const firstTop = items.find((i) => getSlotForCategory(i.category) === 'top') || items[0];
+          const firstBottom = items.find((i) => getSlotForCategory(i.category) === 'bottom');
+          const firstShoe = items.find((i) => getSlotForCategory(i.category) === 'shoes');
+          const firstAcc = items.find((i) => getSlotForCategory(i.category) === 'accessory');
 
-        if (firstTop) {
-          setSelectedTop(firstTop);
-          const cId = getColorById(firstTop.color).id;
-          setTopColor(cId);
-        }
-        if (firstBottom) {
-          setSelectedBottom(firstBottom);
-          const cId = getColorById(firstBottom.color).id;
-          setBottomColor(cId);
-        }
-        if (firstShoe) {
-          setSelectedShoes(firstShoe);
-          const cId = getColorById(firstShoe.color).id;
-          setShoesColor(cId);
-        }
-        if (firstAcc) {
-          setSelectedAccessory(firstAcc);
-          const cId = getColorById(firstAcc.color).id;
-          setAccessoryColor(cId);
+          if (firstTop) setSelectedTop(firstTop);
+          if (firstBottom) setSelectedBottom(firstBottom);
+          if (firstShoe) setSelectedShoes(firstShoe);
+          if (firstAcc) setSelectedAccessory(firstAcc);
+        } else {
+          // Sync updated item fields or clear deleted items
+          setSelectedTop((prev) => (prev ? items.find((i) => i.id === prev.id) || null : null));
+          setSelectedBottom((prev) => (prev ? items.find((i) => i.id === prev.id) || null : null));
+          setSelectedShoes((prev) => (prev ? items.find((i) => i.id === prev.id) || null : null));
+          setSelectedAccessory((prev) => (prev ? items.find((i) => i.id === prev.id) || null : null));
         }
       }
-    }
-    load();
-  }, []);
+      load();
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
-  // Compute Active Match Result using existing colourTheory.ts evaluateColorMatch
+  // Compute Active Match Result using colorTheory.ts evaluateColorMatch
   const matchResult: MatchResult = useMemo(() => {
-    const tCol = selectedTop ? getColorById(selectedTop.color).id : topColor;
-    const bCol = selectedBottom ? getColorById(selectedBottom.color).id : bottomColor;
-    const sCol = selectedShoes ? getColorById(selectedShoes.color).id : shoesColor;
-    const aCol = selectedAccessory
-      ? getColorById(selectedAccessory.color).id
+    const isWardrobeMode = matchMode === 'wardrobe';
+    const tCol = isWardrobeMode
+      ? selectedTop
+        ? getColorById(selectedTop.color).id
+        : 'white'
+      : topColor;
+    const bCol = isWardrobeMode
+      ? selectedBottom
+        ? getColorById(selectedBottom.color).id
+        : 'navy'
+      : bottomColor;
+    const sCol = isWardrobeMode
+      ? selectedShoes
+        ? getColorById(selectedShoes.color).id
+        : 'brown'
+      : shoesColor;
+    const aCol = isWardrobeMode
+      ? selectedAccessory
+        ? getColorById(selectedAccessory.color).id
+        : undefined
       : accessoryColor === 'none'
       ? undefined
       : accessoryColor;
@@ -133,12 +147,13 @@ export default function MatchScreen() {
       accessoryColor: aCol,
       occasion,
       style,
-      topItem: selectedTop || undefined,
-      bottomItem: selectedBottom || undefined,
-      shoesItem: selectedShoes || undefined,
-      accessoryItem: selectedAccessory || undefined,
+      topItem: isWardrobeMode ? selectedTop || undefined : undefined,
+      bottomItem: isWardrobeMode ? selectedBottom || undefined : undefined,
+      shoesItem: isWardrobeMode ? selectedShoes || undefined : undefined,
+      accessoryItem: isWardrobeMode ? selectedAccessory || undefined : undefined,
     });
   }, [
+    matchMode,
     selectedTop,
     selectedBottom,
     selectedShoes,
@@ -158,23 +173,22 @@ export default function MatchScreen() {
     const tops = wardrobeList.filter((i) => getSlotForCategory(i.category) === 'top');
     const bottoms = wardrobeList.filter((i) => getSlotForCategory(i.category) === 'bottom');
     const shoes = wardrobeList.filter((i) => getSlotForCategory(i.category) === 'shoes');
-    const accessories = wardrobeList.filter((i) => getSlotForCategory(i.category) === 'accessory');
 
     if (tops.length === 0 || bottoms.length === 0) return [];
 
     const currentScore = matchResult.score;
     const alternatives: WardrobeAlternative[] = [];
+    const fallbackShoeColor = selectedShoes ? getColorById(selectedShoes.color).id : shoesColor;
 
-    // Test smart combinations from wardrobe
+    // Evaluate combinations across the full wardrobe before picking top 3
     for (const t of tops) {
       for (const b of bottoms) {
-        // Skip exact current combination
         if (selectedTop?.id === t.id && selectedBottom?.id === b.id) continue;
 
         for (const s of shoes.length > 0 ? shoes : [undefined]) {
           const tCol = getColorById(t.color).id;
           const bCol = getColorById(b.color).id;
-          const sCol = s ? getColorById(s.color).id : shoesColor;
+          const sCol = s ? getColorById(s.color).id : fallbackShoeColor;
 
           const evaluated = evaluateColorMatch({
             topColor: tCol,
@@ -184,7 +198,6 @@ export default function MatchScreen() {
             style,
           });
 
-          // If combination has higher or excellent score
           if (evaluated.score >= 88 || evaluated.score > currentScore) {
             alternatives.push({
               title: `${t.name} + ${b.name}`,
@@ -206,12 +219,8 @@ export default function MatchScreen() {
               harmonyType: evaluated.harmonyType,
             });
           }
-
-          if (alternatives.length >= 4) break;
         }
-        if (alternatives.length >= 4) break;
       }
-      if (alternatives.length >= 4) break;
     }
 
     return alternatives.sort((a, b) => b.score - a.score).slice(0, 3);
@@ -232,20 +241,15 @@ export default function MatchScreen() {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
-    const colId = getColorById(item.color).id;
 
     if (pickerTargetSlot === 'top') {
       setSelectedTop(item);
-      setTopColor(colId);
     } else if (pickerTargetSlot === 'bottom') {
       setSelectedBottom(item);
-      setBottomColor(colId);
     } else if (pickerTargetSlot === 'shoes') {
       setSelectedShoes(item);
-      setShoesColor(colId);
     } else if (pickerTargetSlot === 'accessory') {
       setSelectedAccessory(item);
-      setAccessoryColor(colId);
     }
 
     setIsWardrobeModalOpen(false);
@@ -257,10 +261,7 @@ export default function MatchScreen() {
     if (slot === 'top') setSelectedTop(null);
     if (slot === 'bottom') setSelectedBottom(null);
     if (slot === 'shoes') setSelectedShoes(null);
-    if (slot === 'accessory') {
-      setSelectedAccessory(null);
-      setAccessoryColor('none');
-    }
+    if (slot === 'accessory') setSelectedAccessory(null);
     setSavedSuccess(false);
   };
 
@@ -269,17 +270,12 @@ export default function MatchScreen() {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {}
+    setMatchMode('wardrobe');
     setSelectedTop(alt.topItem);
-    setTopColor(getColorById(alt.topItem.color).id);
-
     setSelectedBottom(alt.bottomItem);
-    setBottomColor(getColorById(alt.bottomItem.color).id);
-
-    if (alt.shoesItem) {
+    if (alt.shoesItem && alt.shoesItem.id !== 'shoe-virt') {
       setSelectedShoes(alt.shoesItem);
-      setShoesColor(getColorById(alt.shoesItem.color).id);
     }
-
     setSavedSuccess(false);
   };
 
@@ -288,6 +284,7 @@ export default function MatchScreen() {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {}
+    setMatchMode('palette');
     setTopColor(alt.topColor);
     setBottomColor(alt.bottomColor);
     setShoesColor(alt.shoesColor);
@@ -301,21 +298,75 @@ export default function MatchScreen() {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     } catch {}
 
-    const topObj = getColorById(topColor);
-    const btmObj = getColorById(bottomColor);
-    const shoeObj = getColorById(shoesColor);
+    const isWardrobeMode = matchMode === 'wardrobe';
+    const topPiece = isWardrobeMode ? selectedTop : null;
+    const bottomPiece = isWardrobeMode ? selectedBottom : null;
+    const shoesPiece = isWardrobeMode ? selectedShoes : null;
+    const accPiece = isWardrobeMode ? selectedAccessory : null;
+
+    const topObj = getColorById(topPiece ? topPiece.color : topColor);
+    const btmObj = getColorById(bottomPiece ? bottomPiece.color : bottomColor);
+    const shoeObj = getColorById(shoesPiece ? shoesPiece.color : shoesColor);
+    const accColorVal = accPiece ? accPiece.color : accessoryColor !== 'none' ? accessoryColor : undefined;
+    const accObj = accColorVal ? getColorById(accColorVal) : undefined;
 
     const mainImg =
-      selectedTop?.imageUri ||
-      selectedBottom?.imageUri ||
-      selectedShoes?.imageUri ||
+      topPiece?.imageUri ||
+      bottomPiece?.imageUri ||
+      shoesPiece?.imageUri ||
       'https://images.unsplash.com/photo-1516257984-b1b4d707412e?auto=format&fit=crop&w=800&q=80';
+
+    const pieces: Array<{
+      type: 'Top' | 'Bottom' | 'Shoes' | 'Accessory';
+      name: string;
+      colorName: string;
+      colorHex: string;
+      imageUri?: string;
+      wardrobeItemId?: string;
+    }> = [
+      {
+        type: 'Top',
+        name: topPiece?.name || `${topObj.name} Top`,
+        colorName: topObj.name,
+        colorHex: topObj.hex,
+        imageUri: topPiece?.imageUri,
+        wardrobeItemId: topPiece?.id,
+      },
+      {
+        type: 'Bottom',
+        name: bottomPiece?.name || `${btmObj.name} Bottoms`,
+        colorName: btmObj.name,
+        colorHex: btmObj.hex,
+        imageUri: bottomPiece?.imageUri,
+        wardrobeItemId: bottomPiece?.id,
+      },
+      {
+        type: 'Shoes',
+        name: shoesPiece?.name || `${shoeObj.name} Footwear`,
+        colorName: shoeObj.name,
+        colorHex: shoeObj.hex,
+        imageUri: shoesPiece?.imageUri,
+        wardrobeItemId: shoesPiece?.id,
+      },
+    ];
+
+    if (accObj) {
+      pieces.push({
+        type: 'Accessory',
+        name: accPiece?.name || `${accObj.name} Accent`,
+        colorName: accObj.name,
+        colorHex: accObj.hex,
+        imageUri: accPiece?.imageUri,
+        wardrobeItemId: accPiece?.id,
+      });
+    }
 
     await saveOutfit({
       id: `match-saved-${Date.now()}`,
-      title: selectedTop && selectedBottom
-        ? `${selectedTop.name} & ${selectedBottom.name}`
-        : `${topObj.name} & ${btmObj.name} Harmony`,
+      title:
+        topPiece && bottomPiece
+          ? `${topPiece.name} & ${bottomPiece.name}`
+          : `${topObj.name} & ${btmObj.name} Harmony`,
       subtitle: `${style} • ${occasion}`,
       occasion,
       style,
@@ -323,41 +374,18 @@ export default function MatchScreen() {
       compatibilityScore: matchResult.score,
       harmonyTitle: matchResult.harmonyType,
       description: matchResult.explanation,
-      pieces: [
-        {
-          type: 'Top',
-          name: selectedTop?.name || 'Top / Shirt',
-          colorName: topObj.name,
-          colorHex: topObj.hex,
-          imageUri: selectedTop?.imageUri,
-          wardrobeItemId: selectedTop?.id,
-        },
-        {
-          type: 'Bottom',
-          name: selectedBottom?.name || 'Bottoms / Trousers',
-          colorName: btmObj.name,
-          colorHex: btmObj.hex,
-          imageUri: selectedBottom?.imageUri,
-          wardrobeItemId: selectedBottom?.id,
-        },
-        {
-          type: 'Shoes',
-          name: selectedShoes?.name || 'Footwear',
-          colorName: shoeObj.name,
-          colorHex: shoeObj.hex,
-          imageUri: selectedShoes?.imageUri,
-          wardrobeItemId: selectedShoes?.id,
-        },
-      ],
+      pieces,
       shoesAdvice: matchResult.itemFeedback.shoeAnchor,
-      accessoriesAdvice: matchResult.accessoryRecommendations[0] || 'Understated timepiece and matching leather belt.',
+      accessoriesAdvice:
+        matchResult.accessoryRecommendations[0] ||
+        'Understated timepiece and matching leather belt.',
       stylingTips: [
         matchResult.itemFeedback.topAndBottom,
         matchResult.occasionSuitability.comment,
       ],
       imageUrl: mainImg,
       isSaved: true,
-      isFromWardrobe: !!(selectedTop || selectedBottom || selectedShoes),
+      isFromWardrobe: !!(topPiece || bottomPiece || shoesPiece || accPiece),
     });
 
     setSavedSuccess(true);
@@ -469,7 +497,7 @@ export default function MatchScreen() {
               <WardrobeSlotCard
                 title="Top / Upper"
                 item={selectedTop}
-                fallbackColor={topC}
+                fallbackColor={getColorById('white')}
                 icon="shirt-outline"
                 onPress={() => handleOpenPicker('top')}
                 onClear={() => handleClearSlot('top')}
@@ -479,7 +507,7 @@ export default function MatchScreen() {
               <WardrobeSlotCard
                 title="Bottoms"
                 item={selectedBottom}
-                fallbackColor={bottomC}
+                fallbackColor={getColorById('navy')}
                 icon="trail-sign-outline"
                 onPress={() => handleOpenPicker('bottom')}
                 onClear={() => handleClearSlot('bottom')}
@@ -489,7 +517,7 @@ export default function MatchScreen() {
               <WardrobeSlotCard
                 title="Footwear"
                 item={selectedShoes}
-                fallbackColor={shoesC}
+                fallbackColor={getColorById('brown')}
                 icon="footsteps-outline"
                 onPress={() => handleOpenPicker('shoes')}
                 onClear={() => handleClearSlot('shoes')}
@@ -499,7 +527,7 @@ export default function MatchScreen() {
               <WardrobeSlotCard
                 title="Accessory"
                 item={selectedAccessory}
-                fallbackColor={accessoryC}
+                fallbackColor={null}
                 icon="watch-outline"
                 optional
                 onPress={() => handleOpenPicker('accessory')}
