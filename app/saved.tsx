@@ -14,6 +14,7 @@ import { OutfitCard } from '../components/OutfitCard';
 import { Colors, Spacing } from '../constants/theme';
 import { getSavedOutfits, removeSavedOutfit } from '../services/storage';
 import { OutfitSuggestion } from '../types';
+import { STYLES } from '../constants/colors';
 
 export default function SavedOutfitsScreen() {
   const router = useRouter();
@@ -38,10 +39,10 @@ export default function SavedOutfitsScreen() {
 
   const handleRemove = async (outfit: OutfitSuggestion) => {
     await removeSavedOutfit(outfit.id);
-    setSavedOutfits(savedOutfits.filter((o) => o.id !== outfit.id));
+    setSavedOutfits((current) => current.filter((o) => o.id !== outfit.id));
   };
 
-  const tabs = ['All', 'Smart Casual', 'Minimal', 'Formal', 'Traditional'];
+  const tabs: string[] = ['All', ...STYLES];
 
   const filtered = savedOutfits.filter((item) => {
     if (activeTab === 'All') return true;
@@ -68,7 +69,7 @@ export default function SavedOutfitsScreen() {
       {filtered.length === 0 ? (
         <EmptyState
           iconName="bookmark-outline"
-          title="No Saved Outfits Yet"
+          title={savedOutfits.length > 0 ? `No ${activeTab} Outfits` : 'No Saved Outfits Yet'}
           message="Tap the bookmark icon on any outfit suggestion or save your favorite matches to build your personal lookbook."
           buttonTitle="Match an Outfit Now"
           onButtonPress={() => router.push('/(tabs)/match')}

@@ -20,6 +20,7 @@ import { FASHION_COLORS, OCCASIONS, STYLES } from '../constants/colors';
 import { BorderRadius, Colors, Shadows, Spacing } from '../constants/theme';
 import { generateOutfitsDetailed } from '../services/outfitGenerator';
 import {
+  getSavedOutfits,
   getUserProfile,
   getWardrobeItems,
   removeSavedOutfit,
@@ -49,6 +50,13 @@ export default function OutfitGeneratorScreen() {
   const [noWardrobeMatchReason, setNoWardrobeMatchReason] = useState<string | undefined>(undefined);
   const [isGenerating, setIsGenerating] = useState(false);
   const hasInitialized = useRef(false);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+
+  useFocusEffect(
+    useCallback(() => {
+      getSavedOutfits().then((saved) => setSavedIds(saved.map((o) => o.id)));
+    }, [])
+  );
 
   // Load user profile & wardrobe items on focus
   useFocusEffect(
@@ -123,6 +131,7 @@ export default function OutfitGeneratorScreen() {
   };
 
   const handleGenerate = () => {
+    setSeedOffset(0);
     runGeneration(0);
   };
 
@@ -138,6 +147,7 @@ export default function OutfitGeneratorScreen() {
     } else {
       await removeSavedOutfit(outfit.id);
     }
+    setSavedIds((ids) => (isSaved ? [...ids, outfit.id] : ids.filter((id) => id !== outfit.id)));
   };
 
   // Filter list by selected filter tab
@@ -392,6 +402,7 @@ export default function OutfitGeneratorScreen() {
         renderItem={({ item }) => (
           <OutfitCard
             outfit={item}
+            initiallySaved={savedIds.includes(item.id)}
             onSaveToggle={handleSaveToggle}
           />
         )}

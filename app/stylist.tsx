@@ -283,7 +283,7 @@ export default function StylistChatScreen() {
             <View style={styles.stylistAvatar}>
               <Ionicons name="sparkles" size={12} color={Colors.primaryGold} />
             </View>
-            <Text style={styles.typingText}>Stylist is analyzing satorial harmony...</Text>
+            <Text style={styles.typingText}>Stylist is analyzing sartorial harmony...</Text>
           </View>
         )}
 

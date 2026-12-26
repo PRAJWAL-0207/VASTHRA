@@ -398,7 +398,7 @@ export function generateOutfitsDetailed(options: GenerateOutfitOptions): Generat
             : 'unisex';
 
         results.push({
-          id: `wardrobe-rec-${Date.now()}-${i}`,
+          id: `wardrobe-rec-${top.id}-${bottom?.id ?? 'solo'}-${shoe?.id ?? 'none'}`,
           title: bottom ? `${top.name} with ${bottom.name}` : top.name,
           subtitle: `${evalRes.harmonyType} • From Your Wardrobe`,
           occasion: top.occasion,
@@ -461,7 +461,7 @@ export function generateOutfitsDetailed(options: GenerateOutfitOptions): Generat
 
     results.push(
       buildInspirationLook({
-        id: `gen-insp-wed-1-${Date.now()}`,
+        id: `gen-insp-wed-1-${gender}-${occasion}-${style}-${heroColor}`,
         title: gender === 'women' ? 'Regal Heritage Saree & Zari' : 'Royal Heritage Bandhgala',
         subtitle: `${gender === 'women' ? 'Womenswear' : gender === 'men' ? 'Menswear' : 'Ceremonial'} • Celebration Elegance`,
         occasion,
@@ -492,7 +492,7 @@ export function generateOutfitsDetailed(options: GenerateOutfitOptions): Generat
 
     results.push(
       buildInspirationLook({
-        id: `gen-insp-wed-2-${Date.now()}`,
+        id: `gen-insp-wed-2-${gender}-${occasion}-${style}`,
         title: gender === 'women' ? 'Velvet Emerald Evening Anarkali' : 'Midnight Velvet Sherwani Accent',
         subtitle: 'Jewel-Toned Reception Look',
         occasion,
@@ -523,7 +523,7 @@ export function generateOutfitsDetailed(options: GenerateOutfitOptions): Generat
 
     results.push(
       buildInspirationLook({
-        id: `gen-insp-off-1-${Date.now()}`,
+        id: `gen-insp-off-1-${gender}-${occasion}-${style}-${suitBottom}`,
         title: gender === 'women' ? 'Atelier Executive Tailoring' : 'The Continental Executive',
         subtitle: 'Crisp, structured boardroom poise',
         occasion,
@@ -554,7 +554,7 @@ export function generateOutfitsDetailed(options: GenerateOutfitOptions): Generat
 
     results.push(
       buildInspirationLook({
-        id: `gen-insp-off-2-${Date.now()}`,
+        id: `gen-insp-off-2-${gender}-${occasion}-${style}`,
         title: 'Monochrome Charcoal Studio',
         subtitle: 'Understated executive restraint',
         occasion,
@@ -580,7 +580,7 @@ export function generateOutfitsDetailed(options: GenerateOutfitOptions): Generat
     const topHue = preferredAccent || 'olive';
     results.push(
       buildInspirationLook({
-        id: `gen-insp-cas-1-${Date.now()}`,
+        id: `gen-insp-cas-1-${gender}-${occasion}-${style}-${topHue}`,
         title: 'Earth & Linen Resonance',
         subtitle: `${style} • Effortless Modern Drape`,
         occasion,
@@ -606,7 +606,7 @@ export function generateOutfitsDetailed(options: GenerateOutfitOptions): Generat
 
     results.push(
       buildInspirationLook({
-        id: `gen-insp-cas-2-${Date.now()}`,
+        id: `gen-insp-cas-2-${gender}-${occasion}-${style}`,
         title: 'The Parisian Monochrome',
         subtitle: 'Architectural simplicity',
         occasion,

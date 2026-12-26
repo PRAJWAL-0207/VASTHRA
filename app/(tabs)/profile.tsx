@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   Image,
   Modal,
   SafeAreaView,
@@ -23,6 +22,7 @@ import {
   captureImageWithCamera,
   confirmAction,
   pickImageFromGallery,
+  showMessage,
 } from '../../services/imageStorage';
 import {
   addPersonalPhoto,
@@ -95,6 +95,11 @@ export default function ProfileScreen() {
     setWardrobeCount(items.length);
   };
 
+  // Refresh photos only, so unsaved name and preference edits are kept
+  const reloadPhotos = async () => {
+    setProfile(await getUserProfile());
+  };
+
   useFocusEffect(
     useCallback(() => {
       loadProfileData();
@@ -143,11 +148,17 @@ export default function ProfileScreen() {
       preferredStyles: prefStyles,
       onboardingCompleted: true,
     };
-    await saveUserProfile(updated);
-    setProfile(updated);
-    setSaving(false);
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 3000);
+    try {
+      await saveUserProfile(updated);
+      setProfile(updated);
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3000);
+    } catch (e) {
+      console.warn('Profile save error:', e);
+      showMessage('Save Error', 'Could not save your preferences.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   // --- Photo Upload Handlers ---
@@ -169,10 +180,10 @@ export default function ProfileScreen() {
         type: uploadPhotoType,
         label: PHOTO_TYPE_CONFIG[uploadPhotoType].title,
       });
-      await loadProfileData();
+      await reloadPhotos();
     } catch (e) {
       console.warn('Failed to add captured photo:', e);
-      Alert.alert('Upload Error', 'Could not save photo.');
+      showMessage('Upload Error', 'Could not save photo.');
     }
   };
 
@@ -189,10 +200,10 @@ export default function ProfileScreen() {
         type: uploadPhotoType,
         label: PHOTO_TYPE_CONFIG[uploadPhotoType].title,
       });
-      await loadProfileData();
+      await reloadPhotos();
     } catch (e) {
       console.warn('Failed to add gallery photo:', e);
-      Alert.alert('Upload Error', 'Could not save photo.');
+      showMessage('Upload Error', 'Could not save photo.');
     }
   };
 
@@ -200,7 +211,7 @@ export default function ProfileScreen() {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       await setPrimaryPersonalPhoto(photoId);
-      await loadProfileData();
+      await reloadPhotos();
       if (previewPhoto && previewPhoto.id === photoId) {
         setPreviewPhoto({ ...previewPhoto, isPrimary: true });
       }
@@ -220,7 +231,7 @@ export default function ProfileScreen() {
           if (previewPhoto?.id === photo.id) {
             setPreviewPhoto(null);
           }
-          await loadProfileData();
+          await reloadPhotos();
         } catch (e) {
           console.warn('Delete photo err:', e);
         }
@@ -244,13 +255,13 @@ export default function ProfileScreen() {
       try {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         await replacePersonalPhoto(target.id, uri);
-        await loadProfileData();
+        await reloadPhotos();
         if (previewPhoto?.id === target.id) {
           setPreviewPhoto(null);
         }
       } catch (e) {
         console.warn('Replace error:', e);
-        Alert.alert('Replace Error', 'Could not replace photo.');
+        showMessage('Replace Error', 'Could not replace photo.');
       }
     }
   };
@@ -265,13 +276,13 @@ export default function ProfileScreen() {
       try {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         await replacePersonalPhoto(target.id, uri);
-        await loadProfileData();
+        await reloadPhotos();
         if (previewPhoto?.id === target.id) {
           setPreviewPhoto(null);
         }
       } catch (e) {
         console.warn('Replace error:', e);
-        Alert.alert('Replace Error', 'Could not replace photo.');
+        showMessage('Replace Error', 'Could not replace photo.');
       }
     }
   };

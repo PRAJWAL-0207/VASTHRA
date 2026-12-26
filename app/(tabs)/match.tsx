@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { BrandHeader } from '../../components/BrandHeader';
@@ -78,6 +78,8 @@ export default function MatchScreen() {
 
   const [savedSuccess, setSavedSuccess] = useState(false);
   const hasInitializedSlots = useRef(false);
+  const router = useRouter();
+  const { itemId } = useLocalSearchParams<{ itemId?: string }>();
 
   // Load Wardrobe items on focus without clobbering user's active selections
   useFocusEffect(
@@ -113,6 +115,19 @@ export default function MatchScreen() {
       };
     }, [])
   );
+
+  // Equip the garment chosen with "Match" on the Wardrobe screen
+  useEffect(() => {
+    const item = wardrobeList.find((i) => i.id === itemId);
+    if (!item) return;
+    const slot = getSlotForCategory(item.category);
+    if (slot === 'top') setSelectedTop(item);
+    if (slot === 'bottom') setSelectedBottom(item);
+    if (slot === 'shoes') setSelectedShoes(item);
+    if (slot === 'accessory') setSelectedAccessory(item);
+    setMatchMode('wardrobe');
+    router.setParams({ itemId: undefined });
+  }, [itemId, wardrobeList]);
 
   // Compute Active Match Result using colorTheory.ts evaluateColorMatch
   const matchResult: MatchResult = useMemo(() => {
@@ -165,6 +180,11 @@ export default function MatchScreen() {
     occasion,
     style,
   ]);
+
+  // A new result has not been saved yet
+  useEffect(() => {
+    setSavedSuccess(false);
+  }, [matchResult]);
 
   // Compute "Better combinations from your wardrobe"
   const wardrobeAlternatives: WardrobeAlternative[] = useMemo(() => {
@@ -304,10 +324,15 @@ export default function MatchScreen() {
     const shoesPiece = isWardrobeMode ? selectedShoes : null;
     const accPiece = isWardrobeMode ? selectedAccessory : null;
 
-    const topObj = getColorById(topPiece ? topPiece.color : topColor);
-    const btmObj = getColorById(bottomPiece ? bottomPiece.color : bottomColor);
-    const shoeObj = getColorById(shoesPiece ? shoesPiece.color : shoesColor);
-    const accColorVal = accPiece ? accPiece.color : accessoryColor !== 'none' ? accessoryColor : undefined;
+    // Empty wardrobe slots use the same placeholder colors that were scored
+    const topObj = getColorById(isWardrobeMode ? topPiece?.color || 'white' : topColor);
+    const btmObj = getColorById(isWardrobeMode ? bottomPiece?.color || 'navy' : bottomColor);
+    const shoeObj = getColorById(isWardrobeMode ? shoesPiece?.color || 'brown' : shoesColor);
+    const accColorVal = isWardrobeMode
+      ? accPiece?.color
+      : accessoryColor !== 'none'
+      ? accessoryColor
+      : undefined;
     const accObj = accColorVal ? getColorById(accColorVal) : undefined;
 
     const mainImg =

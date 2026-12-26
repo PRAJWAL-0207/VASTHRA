@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,9 +16,14 @@ export const OutfitCard: React.FC<OutfitCardProps> = ({
   onSaveToggle,
   initiallySaved = false,
 }) => {
-  const [saved, setSaved] = useState(initiallySaved || !!outfit.isSaved);
+  const [saved, setSaved] = useState(initiallySaved);
   const [expanded, setExpanded] = useState(false);
   const [detailsModalVisible, setDetailsModalVisible] = useState(false);
+
+  // Saved state is read from storage after the card first renders
+  useEffect(() => {
+    setSaved(initiallySaved);
+  }, [initiallySaved, outfit.id]);
 
   const handleSave = () => {
     try {
@@ -75,7 +80,7 @@ export const OutfitCard: React.FC<OutfitCardProps> = ({
             <Text style={styles.tagPillText}>{outfit.occasion}</Text>
           </View>
           <View style={[styles.tagPill, styles.styleTagPill]}>
-            <Text style={styles.tagPillText}>{outfit.style}</Text>
+            <Text style={[styles.tagPillText, styles.styleTagText]}>{outfit.style}</Text>
           </View>
         </View>
       </View>
@@ -344,6 +349,9 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: Colors.textPrimary,
+  },
+  styleTagText: {
+    color: '#FFFFFF',
   },
   content: {
     padding: Spacing.md,

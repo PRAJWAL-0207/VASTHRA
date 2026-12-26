@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   FlatList,
   SafeAreaView,
@@ -6,11 +6,12 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { BrandHeader } from '../../components/BrandHeader';
 import { FilterTabs } from '../../components/FilterTabs';
 import { OutfitCard } from '../../components/OutfitCard';
 import { BorderRadius, Colors, Spacing } from '../../constants/theme';
-import { removeSavedOutfit, saveOutfit } from '../../services/storage';
+import { getSavedOutfits, removeSavedOutfit, saveOutfit } from '../../services/storage';
 import { OutfitSuggestion } from '../../types';
 
 const EXPLORE_LOOKBOOKS: OutfitSuggestion[] = [
@@ -147,6 +148,13 @@ const EXPLORE_LOOKBOOKS: OutfitSuggestion[] = [
 
 export default function ExploreScreen() {
   const [activeFilter, setActiveFilter] = useState<string>('All');
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+
+  useFocusEffect(
+    useCallback(() => {
+      getSavedOutfits().then((saved) => setSavedIds(saved.map((o) => o.id)));
+    }, [])
+  );
 
   const filterTabs = [
     'All',
@@ -175,6 +183,7 @@ export default function ExploreScreen() {
     } else {
       await removeSavedOutfit(outfit.id);
     }
+    setSavedIds((ids) => (isSaved ? [...ids, outfit.id] : ids.filter((id) => id !== outfit.id)));
   };
 
   return (
@@ -201,6 +210,7 @@ export default function ExploreScreen() {
         renderItem={({ item }) => (
           <OutfitCard
             outfit={item}
+            initiallySaved={savedIds.includes(item.id)}
             onSaveToggle={handleSaveToggle}
           />
         )}

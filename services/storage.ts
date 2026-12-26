@@ -1,6 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { OutfitSuggestion, PersonalPhoto, UserProfile, WardrobeItem } from '../types';
-import { deleteImage, replaceImage, resolveImageUri, saveImage } from './imageStorage';
+import {
+  canonicalImageUri,
+  deleteImage,
+  getImage,
+  replaceImage,
+  saveImage,
+} from './imageStorage';
 
 const STORAGE_KEYS = {
   USER_PROFILE: '@vasthra_user_profile',
@@ -24,7 +30,7 @@ export const INITIAL_WARDROBE_ITEMS: WardrobeItem[] = [
   {
     id: 'wardrobe-seed-1',
     name: 'Merino Wool Knit Polo',
-    category: 'Tops',
+    category: 'T-shirts',
     gender: 'men',
     color: 'Navy',
     colorHex: '#1B2A4A',
@@ -162,12 +168,41 @@ export const INITIAL_SAVED_OUTFITS: OutfitSuggestion[] = [
   },
 ];
 
-// Helper to resolve an item's image URL for rendering
-function resolveItemImages<T extends { imageUri: string }>(item: T): T {
+// Helper to resolve an item's image URL for rendering.
+// Awaiting matters on web, where uploaded photos are loaded from IndexedDB.
+async function resolveItemImages<T extends { imageUri: string }>(item: T): Promise<T> {
   return {
     ...item,
-    imageUri: resolveImageUri(item.imageUri),
+    imageUri: await getImage(item.imageUri),
   };
+}
+
+async function writeWardrobeItems(items: WardrobeItem[]): Promise<void> {
+  const stored = items.map((i) => ({ ...i, imageUri: canonicalImageUri(i.imageUri) }));
+  await AsyncStorage.setItem(STORAGE_KEYS.WARDROBE_ITEMS, JSON.stringify(stored));
+}
+
+async function writeSavedOutfits(outfits: OutfitSuggestion[]): Promise<void> {
+  const stored = outfits.map((o) => ({
+    ...o,
+    imageUrl: canonicalImageUri(o.imageUrl),
+    pieces: o.pieces.map((p) => ({
+      ...p,
+      imageUri: p.imageUri ? canonicalImageUri(p.imageUri) : undefined,
+    })),
+  }));
+  await AsyncStorage.setItem(STORAGE_KEYS.SAVED_OUTFITS, JSON.stringify(stored));
+}
+
+// Saved outfits show wardrobe photos, so those files must outlive the garment
+async function isUsedBySavedOutfit(uri: string): Promise<boolean> {
+  const target = canonicalImageUri(uri);
+  const outfits = await getSavedOutfits();
+  return outfits.some((o) =>
+    [o.imageUrl, ...o.pieces.map((p) => p.imageUri)].some(
+      (u) => !!u && canonicalImageUri(u) === target
+    )
+  );
 }
 
 // ============================================================================
@@ -178,16 +213,18 @@ export async function getUserProfile(): Promise<UserProfile> {
     const raw = await AsyncStorage.getItem(STORAGE_KEYS.USER_PROFILE);
     if (!raw) return DEFAULT_USER_PROFILE;
     const parsed = JSON.parse(raw);
-    const resolvedPhotos = (parsed.photos || []).map((p: PersonalPhoto) => ({
-      ...p,
-      uri: resolveImageUri(p.uri),
-    }));
+    const resolvedPhotos = await Promise.all(
+      (parsed.photos || []).map(async (p: PersonalPhoto) => ({
+        ...p,
+        uri: await getImage(p.uri),
+      }))
+    );
 
     return {
       ...DEFAULT_USER_PROFILE,
       ...parsed,
       photos: resolvedPhotos,
-      avatarUrl: resolveImageUri(parsed.avatarUrl),
+      avatarUrl: parsed.avatarUrl ? await getImage(parsed.avatarUrl) : undefined,
     };
   } catch {
     return DEFAULT_USER_PROFILE;
@@ -195,7 +232,12 @@ export async function getUserProfile(): Promise<UserProfile> {
 }
 
 export async function saveUserProfile(profile: UserProfile): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(profile));
+  const stored: UserProfile = {
+    ...profile,
+    avatarUrl: profile.avatarUrl ? canonicalImageUri(profile.avatarUrl) : undefined,
+    photos: (profile.photos || []).map((p) => ({ ...p, uri: canonicalImageUri(p.uri) })),
+  };
+  await AsyncStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(stored));
 }
 
 // ============================================================================
@@ -231,7 +273,7 @@ export async function addPersonalPhoto(photo: Omit<PersonalPhoto, 'id' | 'create
 
   return {
     ...newPhoto,
-    uri: resolveImageUri(canonicalUri),
+    uri: await getImage(canonicalUri),
   };
 }
 
@@ -303,7 +345,7 @@ export async function replacePersonalPhoto(photoId: string, newSourceUri: string
   };
 
   await saveUserProfile(updatedProfile);
-  return { ...currentPhoto, uri: resolveImageUri(newCanonicalUri) };
+  return { ...currentPhoto, uri: await getImage(newCanonicalUri) };
 }
 
 // ============================================================================
@@ -314,12 +356,12 @@ export async function getWardrobeItems(): Promise<WardrobeItem[]> {
     const raw = await AsyncStorage.getItem(STORAGE_KEYS.WARDROBE_ITEMS);
     if (!raw) {
       await AsyncStorage.setItem(STORAGE_KEYS.WARDROBE_ITEMS, JSON.stringify(INITIAL_WARDROBE_ITEMS));
-      return INITIAL_WARDROBE_ITEMS.map(resolveItemImages);
+      return Promise.all(INITIAL_WARDROBE_ITEMS.map(resolveItemImages));
     }
     const parsed: WardrobeItem[] = JSON.parse(raw);
-    return parsed.map(resolveItemImages);
+    return await Promise.all(parsed.map(resolveItemImages));
   } catch {
-    return INITIAL_WARDROBE_ITEMS.map(resolveItemImages);
+    return Promise.all(INITIAL_WARDROBE_ITEMS.map(resolveItemImages));
   }
 }
 
@@ -334,8 +376,7 @@ export async function addWardrobeItem(item: Omit<WardrobeItem, 'id' | 'createdAt
     createdAt: Date.now(),
   };
 
-  const updated = [newItem, ...current];
-  await AsyncStorage.setItem(STORAGE_KEYS.WARDROBE_ITEMS, JSON.stringify(updated));
+  await writeWardrobeItems([newItem, ...current]);
 
   return resolveItemImages(newItem);
 }
@@ -344,14 +385,16 @@ export async function updateWardrobeItem(item: WardrobeItem): Promise<WardrobeIt
   const current = await getWardrobeItems();
   const existing = current.find((i) => i.id === item.id);
 
-  let finalCanonicalUri = item.imageUri;
-  if (existing && existing.imageUri !== item.imageUri) {
-    finalCanonicalUri = await replaceImage(existing.imageUri, item.imageUri, 'garment');
+  let finalCanonicalUri = canonicalImageUri(item.imageUri);
+  if (existing && canonicalImageUri(existing.imageUri) !== finalCanonicalUri) {
+    finalCanonicalUri = (await isUsedBySavedOutfit(existing.imageUri))
+      ? await saveImage(item.imageUri, 'garment')
+      : await replaceImage(existing.imageUri, item.imageUri, 'garment');
   }
 
   const updatedItem: WardrobeItem = { ...item, imageUri: finalCanonicalUri };
   const updated = current.map((i) => (i.id === item.id ? updatedItem : i));
-  await AsyncStorage.setItem(STORAGE_KEYS.WARDROBE_ITEMS, JSON.stringify(updated));
+  await writeWardrobeItems(updated);
 
   return resolveItemImages(updatedItem);
 }
@@ -359,11 +402,10 @@ export async function updateWardrobeItem(item: WardrobeItem): Promise<WardrobeIt
 export async function deleteWardrobeItem(id: string): Promise<void> {
   const current = await getWardrobeItems();
   const target = current.find((i) => i.id === id);
-  if (target) {
+  await writeWardrobeItems(current.filter((i) => i.id !== id));
+  if (target && !(await isUsedBySavedOutfit(target.imageUri))) {
     await deleteImage(target.imageUri);
   }
-  const updated = current.filter((i) => i.id !== id);
-  await AsyncStorage.setItem(STORAGE_KEYS.WARDROBE_ITEMS, JSON.stringify(updated));
 }
 
 // ============================================================================
@@ -377,14 +419,18 @@ export async function getSavedOutfits(): Promise<OutfitSuggestion[]> {
       return INITIAL_SAVED_OUTFITS;
     }
     const parsed: OutfitSuggestion[] = JSON.parse(raw);
-    return parsed.map((outfit) => ({
-      ...outfit,
-      imageUrl: resolveImageUri(outfit.imageUrl),
-      pieces: outfit.pieces.map((p) => ({
-        ...p,
-        imageUri: p.imageUri ? resolveImageUri(p.imageUri) : undefined,
-      })),
-    }));
+    return await Promise.all(
+      parsed.map(async (outfit) => ({
+        ...outfit,
+        imageUrl: await getImage(outfit.imageUrl),
+        pieces: await Promise.all(
+          outfit.pieces.map(async (p) => ({
+            ...p,
+            imageUri: p.imageUri ? await getImage(p.imageUri) : undefined,
+          }))
+        ),
+      }))
+    );
   } catch {
     return INITIAL_SAVED_OUTFITS;
   }
@@ -393,14 +439,12 @@ export async function getSavedOutfits(): Promise<OutfitSuggestion[]> {
 export async function saveOutfit(outfit: OutfitSuggestion): Promise<void> {
   const current = await getSavedOutfits();
   if (current.some((o) => o.id === outfit.id)) return;
-  const updated = [{ ...outfit, isSaved: true }, ...current];
-  await AsyncStorage.setItem(STORAGE_KEYS.SAVED_OUTFITS, JSON.stringify(updated));
+  await writeSavedOutfits([{ ...outfit, isSaved: true }, ...current]);
 }
 
 export async function removeSavedOutfit(id: string): Promise<void> {
   const current = await getSavedOutfits();
-  const updated = current.filter((o) => o.id !== id);
-  await AsyncStorage.setItem(STORAGE_KEYS.SAVED_OUTFITS, JSON.stringify(updated));
+  await writeSavedOutfits(current.filter((o) => o.id !== id));
 }
 
 export async function isOutfitSaved(id: string): Promise<boolean> {

@@ -14,7 +14,7 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { BrandHeader } from '../../components/BrandHeader';
 import { BorderRadius, Colors, Shadows, Spacing } from '../../constants/theme';
-import { getUserProfile, isOutfitSaved, saveOutfit } from '../../services/storage';
+import { getUserProfile, isOutfitSaved, removeSavedOutfit, saveOutfit } from '../../services/storage';
 import { OutfitSuggestion, UserProfile } from '../../types';
 
 const DAILY_INSPIRATION: OutfitSuggestion = {
@@ -110,8 +110,12 @@ export default function HomeScreen() {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {}
-    await saveOutfit(DAILY_INSPIRATION);
-    setDailySaved(true);
+    if (dailySaved) {
+      await removeSavedOutfit(DAILY_INSPIRATION.id);
+    } else {
+      await saveOutfit(DAILY_INSPIRATION);
+    }
+    setDailySaved(!dailySaved);
   };
 
   const getGreeting = () => {

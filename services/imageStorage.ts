@@ -260,6 +260,28 @@ async function optimizeImage(sourceUri: string): Promise<string> {
 }
 
 /**
+ * Turns a displayable URI back into the stable `vasthra-img://` form, so that
+ * AsyncStorage never holds base64 data or device-specific file paths.
+ */
+export function canonicalImageUri(uri: string): string {
+  if (!uri || uri.startsWith(URI_PREFIX)) return uri;
+
+  if (Platform.OS === 'web') {
+    if (uri.startsWith('data:')) {
+      for (const [key, value] of webImageCache) {
+        if (value === uri) return `${URI_PREFIX}${key}`;
+      }
+    }
+    return uri;
+  }
+
+  if (uri.includes(VASTHRA_IMG_SUBDIR)) {
+    return `${URI_PREFIX}${uri.split(VASTHRA_IMG_SUBDIR).pop()}`;
+  }
+  return uri;
+}
+
+/**
  * Saves a temporary image URI into persistent storage.
  * Returns a canonical relative URI (e.g. `vasthra-img://garment_123.jpg`).
  * This protects AsyncStorage from large base64 strings and prevents iOS container UUID invalidation.
@@ -267,13 +289,12 @@ async function optimizeImage(sourceUri: string): Promise<string> {
 export async function saveImage(sourceUri: string, prefix = 'garment'): Promise<string> {
   if (!sourceUri) return '';
 
+  // An image we already stored keeps its existing file
+  const stored = canonicalImageUri(sourceUri);
+  if (stored.startsWith(URI_PREFIX)) return stored;
+
   // Remote URLs remain as-is
   if (sourceUri.startsWith('http://') || sourceUri.startsWith('https://')) {
-    return sourceUri;
-  }
-
-  // Already a canonical stored image
-  if (sourceUri.startsWith(URI_PREFIX)) {
     return sourceUri;
   }
 
@@ -314,8 +335,9 @@ export const savePersistentImage = saveImage;
 /**
  * Deletes a persistently stored image.
  */
-export async function deleteImage(uri?: string): Promise<void> {
-  if (!uri) return;
+export async function deleteImage(displayUri?: string): Promise<void> {
+  if (!displayUri) return;
+  const uri = canonicalImageUri(displayUri);
 
   // Never delete remote web image seeds
   if (uri.startsWith('http://') || uri.startsWith('https://')) {
@@ -463,6 +485,15 @@ export async function recoverMissingImages<T extends { imageUri: string; categor
     }
   }
   return recovered;
+}
+
+// Alert.alert does nothing on web, so messages need the browser dialog there
+export function showMessage(title: string, message: string): void {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined') window.alert(`${title}\n\n${message}`);
+    return;
+  }
+  Alert.alert(title, message);
 }
 
 // ============================================================================

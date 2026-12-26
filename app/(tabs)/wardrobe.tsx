@@ -1,6 +1,5 @@
 import React, { useCallback, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Image,
   Modal,
@@ -35,6 +34,7 @@ import {
   confirmAction,
   pickImage,
   resolveImageUri,
+  showMessage,
 } from '../../services/imageStorage';
 import {
   addWardrobeItem,
@@ -186,7 +186,7 @@ export default function WardrobeScreen() {
 
   const handleSaveItem = async () => {
     if (!itemName.trim()) {
-      Alert.alert('Name Required', 'Please enter a name for this clothing item.');
+      showMessage('Name Required', 'Please enter a name for this clothing item.');
       return;
     }
 
@@ -234,7 +234,7 @@ export default function WardrobeScreen() {
 
       setIsModalOpen(false);
     } catch (err) {
-      Alert.alert('Storage Error', 'Could not save clothing item. Please check storage permissions.');
+      showMessage('Storage Error', 'Could not save clothing item. Please check storage permissions.');
       console.warn('Save error:', err);
     } finally {
       setIsSaving(false);
@@ -407,7 +407,9 @@ export default function WardrobeScreen() {
               onPress={() => setSelectedDetailItem(item)}
               onEdit={() => openEditModal(item)}
               onDelete={() => handleDeleteItem(item.id, item.name)}
-              onMatchShortcut={() => router.push('/(tabs)/match')}
+              onMatchShortcut={() =>
+                router.push({ pathname: '/(tabs)/match', params: { itemId: item.id } })
+              }
             />
           )}
         />
@@ -857,8 +859,9 @@ export default function WardrobeScreen() {
                     <TouchableOpacity
                       style={styles.detailMatchBtn}
                       onPress={() => {
+                        const itemId = selectedDetailItem.id;
                         setSelectedDetailItem(null);
-                        router.push('/(tabs)/match');
+                        router.push({ pathname: '/(tabs)/match', params: { itemId } });
                       }}
                     >
                       <Ionicons name="color-filter-outline" size={18} color="#FFFFFF" />
